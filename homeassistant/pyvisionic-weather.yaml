@@ -19,11 +19,17 @@
 #
 # Coordinates come from HA's own configured home location rather than being
 # written here, which keeps the repo free of a home address.
+#
+# zone.home can have no coordinates yet when this template first renders at
+# startup. A bare `round` on None raises, and that one error stops the whole
+# `rest` integration, every other REST sensor in HA with it (2026-11-12 and
+# 2026-12-04). `float(0)` keeps it rendering: the first fetch after a restart
+# may ask for 0,0, and the next one, 15 minutes later, uses the real location.
 
 - resource_template: >-
     https://api.open-meteo.com/v1/forecast?latitude={{
-      state_attr('zone.home', 'latitude') | round(4) }}&longitude={{
-      state_attr('zone.home', 'longitude') | round(4)
+      state_attr('zone.home', 'latitude') | float(0) | round(4) }}&longitude={{
+      state_attr('zone.home', 'longitude') | float(0) | round(4)
     }}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&temperature_unit=celsius&wind_speed_unit=kmh&timezone=auto
   # Open-Meteo publishes on roughly an hourly cycle; 15 minutes is well inside
   # the free tier and still an order of magnitude fresher than the car poll.
