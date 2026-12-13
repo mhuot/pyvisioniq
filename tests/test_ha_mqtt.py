@@ -117,3 +117,27 @@ def test_location_requires_a_fix():
     state, attrs = location_from_vehicle({"location": {"latitude": 44.9, "longitude": -93.1}})
     assert state == "gps" and attrs["latitude"] == 44.9
     assert location_from_vehicle({}) == (None, None)
+
+
+def test_every_reconnect_marks_the_bridge_online():
+    """A lapsed keepalive leaves the broker's 'offline' will retained; the
+    reconnect must restate 'online' or HA shows every entity unavailable."""
+    from types import SimpleNamespace
+
+    from src.utils.ha_mqtt import HAPublisher
+
+    sent = []
+    client = SimpleNamespace(
+        publish=lambda topic, payload, retain=False: sent.append((topic, payload))
+    )
+    publisher = HAPublisher.__new__(HAPublisher)
+    publisher.base, publisher.prefix = "pyvisionic", "homeassistant"
+
+    for _ in range(2):  # first connect, then an automatic reconnect
+        publisher._on_connect(client, None, None, SimpleNamespace(is_failure=False))
+    assert sent.count(("pyvisionic/status", "online")) == 2
+    assert any(topic.startswith("homeassistant/") for topic, _ in sent)
+
+    sent.clear()
+    publisher._on_connect(client, None, None, SimpleNamespace(is_failure=True))
+    assert not sent

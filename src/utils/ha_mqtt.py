@@ -348,15 +348,27 @@ class HAPublisher:
             if user:
                 self.client.username_pw_set(user, os.getenv("MQTT_PASS", ""))
             self.client.will_set(f"{self.base}/status", "offline", retain=True)
+            # Announce on every (re)connect, not only the first: when the
+            # link drops long enough for the keepalive to lapse, the broker
+            # publishes the retained "offline" will, and paho's automatic
+            # reconnect would otherwise leave every entity unavailable in
+            # HA until the collector restarts.
+            self.client.on_connect = self._on_connect
             self.client.connect(host, int(os.getenv("MQTT_PORT", "1883")), keepalive=120)
             self.client.loop_start()
-            self.client.publish(f"{self.base}/status", "online", retain=True)
-            for topic, payload in discovery_messages(self.prefix, self.base):
-                self.client.publish(topic, payload, retain=True)
             self.enabled = True
             logger.info("MQTT publishing to %s enabled", host)
         except Exception as connect_error:  # pylint: disable=broad-except
             logger.warning("MQTT disabled: %s", connect_error)
+
+    def _on_connect(self, client, _userdata, _flags, reason_code, _properties=None):
+        """Mark the bridge online and restate discovery after each connect."""
+        if getattr(reason_code, "is_failure", False):
+            logger.warning("MQTT connect refused: %s", reason_code)
+            return
+        client.publish(f"{self.base}/status", "online", retain=True)
+        for topic, payload in discovery_messages(self.prefix, self.base):
+            client.publish(topic, payload, retain=True)
 
     def publish(self, values, attributes=None, device=None):
         """Best-effort publish; failures log and never disturb collection."""
@@ -370,6 +382,9 @@ class HAPublisher:
             # until the next collector restart. Idempotent and tiny.
             for topic, payload in discovery_messages(self.prefix, self.base, device):
                 self.client.publish(topic, payload, retain=True)
+            # Restated each cycle as a second line of defence against a stale
+            # retained "offline" left by a will.
+            self.client.publish(f"{self.base}/status", "online", retain=True)
             # Retained: polls are 60-150 minutes apart, so a subscriber that
             # connects between them (HA restarting, integration added later)
             # should get the last known state immediately instead of showing
